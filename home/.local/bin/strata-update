@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+OPT="$HOME/.local/opt"
+json=$(curl -fsSL https://api.github.com/repos/Niko1221/Strata/releases/latest)
+
+new=$(grep -oP '"tag_name":\s*"v?\K[^"]+' <<<"$json")
+PKG="$OPT/strata/usr/lib/Strata/host/package.json"
+cur=$(grep -oP '"version":\s*"\K[^"]+' "$PKG" 2>/dev/null | head -1 || true)
+cur=${cur:-none}
+if [ "$new" = "$cur" ]; then echo "Already up to date ($cur)"; exit 0; fi
+
+url=$(grep -ioP '"browser_download_url":\s*"\K[^"]+linux-x86_64\.appimage' <<<"$json" | head -1)
+[ -n "$url" ] || { echo "Linux AppImage not found in release $new"; exit 1; }
+
+tmp=$(mktemp -d)
+echo "Downloading $new..."
+curl -fL --progress-bar "$url" -o "$tmp/Strata.AppImage"
+chmod +x "$tmp/Strata.AppImage"
+(cd "$tmp" && ./Strata.AppImage --appimage-extract >/dev/null)
+
+systemctl --user stop strata-web || true
+rm -rf "$OPT/strata.old"
+[ -d "$OPT/strata" ] && mv "$OPT/strata" "$OPT/strata.old"
+mv "$tmp/squashfs-root" "$OPT/strata"
+rm -rf "$tmp"
+systemctl --user start strata-web
+echo "Updated: $cur → $new (previous version kept in $OPT/strata.old)"

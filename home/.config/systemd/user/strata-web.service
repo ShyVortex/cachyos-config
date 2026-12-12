@@ -1,0 +1,9 @@
+[Unit]
+Description=Strata web UI (without the AppImage window)
+
+[Service]
+ExecStart=%h/.local/bin/strata-web
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

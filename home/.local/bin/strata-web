@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+APP="$HOME/.local/opt/strata"
+S="$APP/usr/lib/Strata"
+
+export APPDIR="$APP"
+export PATH="$APP/usr/bin:$PATH"
+export LD_LIBRARY_PATH="$APP/usr/lib:${LD_LIBRARY_PATH}"
+
+# Read the version from the bundle itself (the app uses it for update checks)
+export STRATA_APP_VERSION="$("$S/node/node" -p "require('$S/host/package.json').version")"
+export STRATA_BIND=127.0.0.1
+export STRATA_PORT=47831
+export STRATA_CONTROL_DIR="$S/control"
+export STRATA_DIST="$S/host/dist"
+export STRATA_PACKAGED=1
+export STRATA_REAL_ENGINE=1
+export STRATA_NO_ACQUIRE=1
+export STRATA_UI_MODE=window
+export STRATA_SHUTDOWN_TOKEN="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
+# STRATA_EXIT_WITH_PARENT is left out on purpose, so the server does not exit with its parent
+
+cd "$S/host"
+exec "$S/node/node" server/index.mjs
