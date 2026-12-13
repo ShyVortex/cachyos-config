@@ -129,6 +129,8 @@ Add any new variable to `~/.local/bin/strata-web` (and to this repository). Don'
 
 **Port 47831 already in use.** The AppImage window or a manual `strata-web` run is still open. Close it, then `systemctl --user restart strata-web`.
 
-**The release asset is not found.** `strata-update` looks for a file ending in `linux-x86_64.AppImage`. If the naming changes, adjust the `grep` pattern in the script.
+**`curl: (22) … error: 403` from `strata-update`.** The GitHub API allows only 60 unauthenticated requests per hour per IP. The script now falls back to the `releases/latest` page automatically; to keep using the API, run it as `GITHUB_TOKEN=<token> strata-update` (a fine-grained token with no extra permissions is enough).
+
+**The release asset is not found.** `strata-update` looks for a file named `Strata-<version>-linux-x86_64.AppImage`. If the naming changes, adjust the `grep` pattern and the fallback URL in the script.
 
 **Generation is slow, not the UI.** Check RAM and VRAM in the UI's Monitor or with `nvtop`. With 32 GB of RAM a larger pack (Balanced or Ultra) plus a big context can run out of free memory; try a smaller context or go back to Compact.
