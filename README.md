@@ -166,6 +166,34 @@ PipeWire runs every output at the smallest buffer ("quantum") that any playing a
 
 > **Note:** To try the fix without installing anything, run `pw-metadata -n settings 0 clock.min-quantum 1024`. It lasts until PipeWire restarts. The trade-off is about 21 ms of minimum audio latency, which is not noticeable for media and games.
 
+## Step 8: Disable Hibernation
+
+On systems with hybrid graphics (integrated + dedicated GPU), hibernation usually does not work reliably on Linux: when resuming, the NVIDIA driver often fails to restore its state and the system comes back to a black screen or a freeze, even though the image was written to swap correctly. Since it is effectively broken anyway, it is best to disable it entirely so the option no longer shows up in the Plasma App Launcher (or anywhere else, e.g. the lock screen or the power menu).
+
+The provided drop-in disables hibernation, hybrid sleep and suspend-then-hibernate, while leaving the normal **suspend to RAM** available.
+
+1. Create the `sleep.conf.d` drop-in directory (requires root privileges):
+   ```bash
+   sudo mkdir -p /etc/systemd/sleep.conf.d/
+   ```
+2. Copy the `no-hibernate.conf` configuration file into it:
+   ```bash
+   sudo cp no-hibernate.conf /etc/systemd/sleep.conf.d/
+   ```
+3. Reboot so that `systemd-logind` reloads the configuration:
+   ```bash
+   sudo reboot
+   ```
+
+To verify that the change was picked up:
+```bash
+systemd-analyze cat-config systemd/sleep.conf | grep -E 'Allow(Hibernation|HybridSleep|SuspendThenHibernate)'
+busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate
+```
+The first command must show `=no` for all three options, and the second one must answer `s "na"` (hibernation unavailable).
+
+> **Note:** This is a reversible change: delete `/etc/systemd/sleep.conf.d/no-hibernate.conf` and reboot to restore the default behavior. Plain suspend (sleep) keeps working in both cases.
+
 ---
 
 *Note: This guide assumes that your hardware manager (e.g., envycontrol or supergfxctl) is set to **Hybrid** mode.*
