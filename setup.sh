@@ -24,12 +24,13 @@ REBOOT_NEEDED=0
 NOTES=()
 declare -A VARS=([HOME]="$HOME" [USER]="$USER")
 
-MODULES=(gaming-mode nvidia-gsp mangohud steamos-look autostart audio-quantum capture-audio hotspot no-hibernate strata)
+MODULES=(gaming-mode nvidia-gsp mangohud steamos-look startup-movie autostart audio-quantum capture-audio hotspot no-hibernate strata)
 declare -A DESC=(
   [gaming-mode]="Gaming Mode on Optimus: Gamescope on the iGPU, nv-run/nv-run-gm/lsfg-overlay wrappers, thermal and GPU-limit services, sudoers rule, Steam UI scaling, Smooth Motion"
   [nvidia-gsp]="Disable the NVIDIA GSP firmware (proprietary kernel modules only)"
   [mangohud]="MangoHud config that targets the NVIDIA dGPU"
   [steamos-look]="SteamOS look: About this System, fastfetch, app launcher icon, bash prompt"
+  [startup-movie]="Steam Machine boot intro as the Big Picture / Gaming Mode startup movie"
   [autostart]="Don't autostart Steam and the Arch-Update tray icon in Desktop Mode"
   [audio-quantum]="Fix random audio hitches on Intel 12th Gen (SOF): PipeWire minimum quantum 1024"
   [capture-audio]="Enable audio from the UGREEN 15390 HDMI capture card (udev rule)"
@@ -246,7 +247,7 @@ detect_uplink_if() {
 
 is_default() {
   case $1 in
-    gaming-mode|steamos-look|autostart|no-hibernate) return 0 ;;
+    gaming-mode|steamos-look|startup-movie|autostart|no-hibernate) return 0 ;;
     nvidia-gsp)    have modinfo && modinfo -F license nvidia 2>/dev/null | grep -qx NVIDIA ;;
     mangohud)      have mangohud ;;
     audio-quantum) grep -qi sof /proc/asound/cards 2>/dev/null ;;
@@ -376,6 +377,76 @@ mod_steamos_look() {
   note "System Settings > About this System now shows SteamOS: reopen System Settings if it was open"
 }
 
+# set_startup_movie VDF LOCALPATH: print VDF with InstallConfigStore > Customization >
+# StartupMovie pointing at LOCALPATH (relative to Steam's config folder). Only that
+# block changes: it is replaced if present, otherwise created.
+set_startup_movie() {
+  awk -v path="$2" '
+    function tabs(n,   t) { t = ""; while (n-- > 0) t = t "\t"; return t }
+    function movie(d) {
+      return tabs(d) "\"StartupMovie\"\n" tabs(d) "{\n" \
+             tabs(d+1) "\"MovieID\"\t\t\"0\"\n" tabs(d+1) "\"LocalPath\"\t\t\"" path "\"\n" tabs(d) "}"
+    }
+    function where(   i, p) { p = ""; for (i = 1; i <= depth; i++) p = p "/" stack[i]; return p }
+    {
+      line = $0; t = line; gsub(/^[ \t]+|[ \t]+$/, "", t)
+      if (skip) {                                   # inside the old StartupMovie block
+        if (t == "{") skip++; else if (t == "}" && --skip == 1) skip = 0
+        next
+      }
+      if (t ~ /^"[^"]*"$/) {                        # a key that opens a block
+        key = t
+        if (key == "\"StartupMovie\"" && where() == "/\"InstallConfigStore\"/\"Customization\"") {
+          print movie(depth); done = 1; skip = 1; next
+        }
+      } else if (t == "{") {
+        stack[++depth] = key
+      } else if (t == "}") {
+        if (!done && where() == "/\"InstallConfigStore\"/\"Customization\"") { print movie(depth); done = 1 }
+        if (!done && where() == "/\"InstallConfigStore\"") {
+          print tabs(depth) "\"Customization\"\n" tabs(depth) "{\n" movie(depth+1) "\n" tabs(depth) "}"; done = 1
+        }
+        depth--
+      }
+      print line
+    }
+    END { if (!done) exit 1 }' "$1"
+}
+
+steam_running() { pgrep -x steam >/dev/null 2>&1 || pgrep -f 'ubuntu12_32/steam( |$)' >/dev/null 2>&1; }
+
+mod_startup_movie() {
+  local movie="/uioverrides/movies/Steam Machine.webm"
+  local vdf="$HOME/.local/share/Steam/config/config.vdf" tmp i
+  [[ -d $HOME/.local/share/Steam ]] || warn "Steam's folder (~/.local/share/Steam) was not found: start Steam once first"
+  install_tree startup-movie
+
+  if [[ ! -f $vdf ]]; then
+    warn "No Steam config yet: start Steam once, then run ./setup.sh startup-movie again"
+    return 0
+  fi
+  tmp=$(mktemp -p "$WORK_DIR")
+  set_startup_movie "$vdf" "$movie" > "$tmp" || die "could not find InstallConfigStore in $(pretty "$vdf")"
+  if cmp -s "$tmp" "$vdf"; then ok "Startup movie already selected"; return 0; fi
+
+  # Steam writes config.vdf when it exits, which would undo the change
+  if steam_running; then
+    if ask "Steam is running and would overwrite the setting when it exits. Close Steam now?" y; then
+      run steam -shutdown >/dev/null 2>&1 || true
+      if ! ((DRY_RUN)); then
+        for ((i = 0; i < 60; i++)); do steam_running || break; sleep 1; done
+        steam_running && die "Steam is still running: close it and run ./setup.sh startup-movie again"
+        set_startup_movie "$vdf" "$movie" > "$tmp"   # Steam may have just rewritten it
+      fi
+    else
+      warn "Skipped selecting the movie: close Steam and run ./setup.sh startup-movie again"
+      return 0
+    fi
+  fi
+  put_file "$tmp" "$vdf" 0 "$(stat -c %a "$vdf")"
+  ok "Startup movie set to Steam Machine"
+}
+
 mod_autostart() {
   install_tree autostart
 }
@@ -494,7 +565,10 @@ main() {
 
   header "Selected: ${selected[*]}"
   ask "Continue?" y || exit 0
-  ((DRY_RUN)) || sudo -v || die "sudo is required"
+  # Ask for the sudo password up front, unless only home-folder modules were chosen
+  for m in "${selected[@]}"; do
+    case $m in autostart|startup-movie) ;; *) ((DRY_RUN)) || sudo -v || die "sudo is required"; break ;; esac
+  done
 
   for m in "${selected[@]}"; do
     header "$m"

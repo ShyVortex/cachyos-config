@@ -47,6 +47,7 @@ Packages the modules depend on (`gamemode`, `mangohud`, `alsa-utils`...) are off
 | [`nvidia-gsp`](#nvidia-gsp) | Disables the NVIDIA GSP firmware (proprietary kernel modules only) | Yes |
 | [`mangohud`](#mangohud) | MangoHud configuration that targets the NVIDIA dGPU | No |
 | [`steamos-look`](#steamos-look) | Makes the system look like SteamOS: About this System, fastfetch, launcher icon, bash prompt | No |
+| [`startup-movie`](#startup-movie) | Plays the Steam Machine boot intro when Big Picture or Gaming Mode starts | No |
 | [`autostart`](#autostart) | Stops Steam and the Arch-Update tray icon from starting with Desktop Mode | No |
 | [`audio-quantum`](#audio-quantum) | Fixes random audio hitches on Intel 12th Gen (SOF audio) | No |
 | [`capture-audio`](#capture-audio) | Enables audio from a UGREEN 15390 HDMI capture card | No |
@@ -111,6 +112,12 @@ Makes CachyOS present itself as SteamOS:
 * **fastfetch** shows the SteamOS logo and name (`~/.config/fastfetch/config.jsonc`).
 * **App launcher icon:** the Steam Deck logo (`~/.local/share/icons/distributor-logo-steamdeck.svg`). The setup sets it on every Kickoff/Kicker launcher of the running Plasma session. If Plasma is not running, set it by hand: right-click the launcher > **Configure Application Launcher...** > **Icon**.
 * **Bash prompt** in the SteamOS colors (`~/.config/cachyos-optimus/bashrc.sh`). The setup adds one line to your `~/.bashrc` to load it, and leaves the rest of the file alone. CachyOS uses fish by default, so this only matters if you use bash.
+
+### startup-movie
+
+Uses the boot intro of the Steam Machine as the startup movie of Big Picture and Gaming Mode. The module copies `Steam Machine.webm` (and its thumbnail) to `~/.local/share/Steam/config/uioverrides/movies/`, then selects it in Steam's `config.vdf` (`InstallConfigStore > Customization > StartupMovie`), changing nothing else in that file.
+
+Steam rewrites `config.vdf` when it exits, so the setup offers to close Steam first if it is running. If Steam has never been started, start it once and run `./setup.sh startup-movie` again. To go back to the default movie, pick another one in Steam's **Settings > Customization > Startup Movie**.
 
 ### autostart
 
