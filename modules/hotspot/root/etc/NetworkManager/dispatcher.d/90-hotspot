@@ -1,0 +1,22 @@
+#!/bin/sh
+# Let hotspot clients through Docker's DOCKER-USER chain and set TTL/hop limit to 64.
+# setup.sh fills in the interface names; edit them here if your hardware changes.
+WIFI_IF="@WIFI_IF@"     # interface running the hotspot
+UPLINK_IF="@UPLINK_IF@" # interface with the internet connection
+
+[ "$1" = "$WIFI_IF" ] && [ "$2" = "up" ] || exit 0
+
+iptables -C DOCKER-USER -i "$WIFI_IF" -o "$UPLINK_IF" -j ACCEPT 2>/dev/null || \
+  iptables -I DOCKER-USER -i "$WIFI_IF" -o "$UPLINK_IF" -j ACCEPT
+iptables -C DOCKER-USER -i "$UPLINK_IF" -o "$WIFI_IF" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || \
+  iptables -I DOCKER-USER -i "$UPLINK_IF" -o "$WIFI_IF" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+
+nft list table inet ttlfix >/dev/null 2>&1 || nft -f - <<'NFT'
+table inet ttlfix {
+  chain post {
+    type filter hook postrouting priority mangle;
+    ip ttl set 64
+    ip6 hoplimit set 64
+  }
+}
+NFT

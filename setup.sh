@@ -1,0 +1,511 @@
+#!/usr/bin/env bash
+# cachyos-optimus setup: installs the tweaks in modules/ interactively.
+#
+# Every module is a folder in modules/:
+#   modules/<name>/home/...  is copied to  ~/...
+#   modules/<name>/root/...  is copied to  /...   (with sudo)
+# Text files can contain @PLACEHOLDERS@ that are filled in at install time
+# (detected hardware, your home folder...). Files that would be overwritten
+# are backed up first to ~/.local/state/cachyos-optimus/backups/<date>/.
+#
+# Run ./setup.sh --help for the options.
+set -euo pipefail
+
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+MODULES_DIR="$REPO_DIR/modules"
+STAMP="$(date +%Y%m%d-%H%M%S)"
+BACKUP_DIR="$HOME/.local/state/cachyos-optimus/backups/$STAMP"
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
+
+DRY_RUN=0
+ASSUME_YES=0
+REBOOT_NEEDED=0
+NOTES=()
+declare -A VARS=([HOME]="$HOME" [USER]="$USER")
+
+MODULES=(gaming-mode nvidia-gsp mangohud steamos-look autostart audio-quantum capture-audio hotspot no-hibernate strata)
+declare -A DESC=(
+  [gaming-mode]="Gaming Mode on Optimus: Gamescope on the iGPU, nv-run/nv-run-gm/lsfg-overlay wrappers, thermal and GPU-limit services, sudoers rule, Steam UI scaling, Smooth Motion"
+  [nvidia-gsp]="Disable the NVIDIA GSP firmware (proprietary kernel modules only)"
+  [mangohud]="MangoHud config that targets the NVIDIA dGPU"
+  [steamos-look]="SteamOS look: About this System, fastfetch, app launcher icon, bash prompt"
+  [autostart]="Don't autostart Steam and the Arch-Update tray icon in Desktop Mode"
+  [audio-quantum]="Fix random audio hitches on Intel 12th Gen (SOF): PipeWire minimum quantum 1024"
+  [capture-audio]="Enable audio from the UGREEN 15390 HDMI capture card (udev rule)"
+  [hotspot]="Let Wi-Fi hotspot clients through when Docker is installed (+ TTL 64)"
+  [no-hibernate]="Disable hibernation and hybrid sleep (suspend to RAM keeps working)"
+  [strata]="Strata web UI as a user service, without the AppImage window"
+)
+
+# ---------------------------------------------------------------- output ---
+
+if [[ -t 1 ]]; then
+  B=$'\e[1m' G=$'\e[32m' Y=$'\e[33m' R=$'\e[31m' C=$'\e[36m' D=$'\e[2m' N=$'\e[0m'
+else
+  B='' G='' Y='' R='' C='' D='' N=''
+fi
+header() { printf '\n%s==> %s%s\n' "$B$C" "$*" "$N"; }
+ok()     { printf '  %s✓%s %s\n' "$G" "$N" "$*"; }
+warn()   { printf '  %s!%s %s\n' "$Y" "$N" "$*"; }
+die()    { printf '%sError:%s %s\n' "$R" "$N" "$*" >&2; exit 1; }
+note()   { NOTES+=("$*"); }
+pretty() { printf '%s' "${1/#"$HOME"/\~}"; }
+
+# Run a command, or only print it with --dry-run.
+run() {
+  if ((DRY_RUN)); then printf '  %s[dry-run]%s %s\n' "$D" "$N" "$*"; else "$@"; fi
+}
+srun() { run sudo "$@"; }
+
+# ---------------------------------------------------------------- prompts ---
+
+# ask "Question?" y|n  -> success if the answer is yes
+ask() {
+  local def=${2:-y} hint ans
+  [[ $def == y ]] && hint="[Y/n]" || hint="[y/N]"
+  if ((ASSUME_YES)); then
+    printf '  %s %s %s\n' "$1" "$hint" "$def"
+  else
+    read -r -u 3 -p "  $1 $hint " ans || ans=""
+    def=${ans:-$def}
+  fi
+  [[ ${def,,} == y* ]]
+}
+
+# ask_value KEY "Question" default  -> stores the answer in VARS[KEY]
+ask_value() {
+  local ans=""
+  if ((ASSUME_YES)); then
+    printf '  %s: %s\n' "$2" "$3"
+  else
+    read -r -u 3 -p "  $2 [$3]: " ans || ans=""
+  fi
+  VARS[$1]=${ans:-$3}
+  [[ -n ${VARS[$1]} ]] || die "a value for '$2' is required"
+}
+
+# ------------------------------------------------------------ installation ---
+
+have()       { command -v "$1" >/dev/null 2>&1; }
+pkg_missing() { local p; for p in "$@"; do pacman -Qq "$p" >/dev/null 2>&1 || printf '%s ' "$p"; done; }
+
+# Offer to install the pacman packages that are missing.
+need_pkgs() {
+  local missing
+  missing=$(pkg_missing "$@")
+  [[ -z $missing ]] && return 0
+  if ask "Install missing packages: ${missing% }?" y; then
+    # shellcheck disable=SC2086
+    srun pacman -S --needed $missing
+  else
+    warn "Skipped: ${missing% } (this tweak may not work without them)"
+  fi
+}
+
+sed_escape() { printf '%s' "$1" | sed 's/[|&\\]/\\&/g'; }
+
+# render SRC DST: copy SRC to DST, filling in @PLACEHOLDERS@ in text files.
+render() {
+  local src=$1 dst=$2 key left
+  cp "$src" "$dst"
+  grep -Iq . "$src" && grep -qE '@[A-Z_]+@' "$src" || return 0
+  for key in "${!VARS[@]}"; do
+    sed -i "s|@${key}@|$(sed_escape "${VARS[$key]}")|g" "$dst"
+  done
+  left=$(grep -oE '@[A-Z_]+@' "$dst" | sort -u | tr '\n' ' ' || true)
+  [[ -z $left ]] || die "${src#"$REPO_DIR/"}: no value for ${left% }"
+}
+
+# Run "test"/"cmp" on a destination path, with sudo for system paths
+# (some of them, like /etc/sudoers.d, are not readable by your user).
+as_owner() {
+  local as_root=$1; shift
+  if ((as_root)) && ! ((DRY_RUN)); then sudo "$@"; else "$@"; fi
+}
+
+backup() {
+  local dest=$1 as_root=$2
+  if ((as_root)); then
+    srun mkdir -p "$BACKUP_DIR"
+    srun cp -a --parents "$dest" "$BACKUP_DIR"
+    srun chown -R "$(id -u):$(id -g)" "$BACKUP_DIR"
+  else
+    run mkdir -p "$BACKUP_DIR"
+    run cp -a --parents "$dest" "$BACKUP_DIR"
+  fi
+  warn "Previous $(pretty "$dest") saved to $(pretty "$BACKUP_DIR$dest")"
+}
+
+# put_file TMP DEST AS_ROOT MODE: install an already rendered file.
+put_file() {
+  local tmp=$1 dest=$2 as_root=$3 mode=$4
+  if as_owner "$as_root" test -e "$dest"; then
+    if as_owner "$as_root" cmp -s "$tmp" "$dest"; then
+      ok "$(pretty "$dest") ${D}(already up to date)${N}"
+      return 0
+    fi
+    backup "$dest" "$as_root"
+  fi
+  if ((as_root)); then
+    srun install -D -m "$mode" -o root -g root "$tmp" "$dest"
+  else
+    run install -D -m "$mode" "$tmp" "$dest"
+  fi
+  ((DRY_RUN)) || ok "$(pretty "$dest")"
+}
+
+install_file() {
+  local src=$1 dest=$2 as_root=$3 mode=644 tmp
+  [[ -x $src ]] && mode=755
+  [[ $dest == /etc/sudoers.d/* ]] && mode=440
+  tmp=$(mktemp -p "$WORK_DIR")
+  render "$src" "$tmp"
+  if [[ $dest == /etc/sudoers.d/* ]]; then
+    srun visudo -cqf "$tmp" || die "$dest: invalid sudoers syntax, not installed"
+  fi
+  put_file "$tmp" "$dest" "$as_root" "$mode"
+}
+
+# install_tree MODULE: copy modules/MODULE/home to ~ and modules/MODULE/root to /.
+install_tree() {
+  local dir="$MODULES_DIR/$1" f
+  if [[ -d $dir/home ]]; then
+    while IFS= read -r -d '' f; do
+      install_file "$f" "$HOME/${f#"$dir/home/"}" 0
+    done < <(find "$dir/home" -type f -print0 | sort -z)
+  fi
+  if [[ -d $dir/root ]]; then
+    while IFS= read -r -d '' f; do
+      install_file "$f" "/${f#"$dir/root/"}" 1
+    done < <(find "$dir/root" -type f -print0 | sort -z)
+  fi
+}
+
+# Merge KEY=VALUE lines into /etc/environment: existing keys are updated,
+# every other line of the file is kept.
+merge_environment() {
+  local vars tmp line key
+  vars=$(mktemp -p "$WORK_DIR")
+  tmp=$(mktemp -p "$WORK_DIR")
+  render "$1" "$vars"
+  cat /etc/environment > "$tmp" 2>/dev/null || true
+  while IFS= read -r line; do
+    [[ $line =~ ^([A-Za-z_][A-Za-z0-9_]*)= ]] || continue
+    key=${BASH_REMATCH[1]}
+    awk -v k="$key" -v l="$line" '
+      index($0, k "=") == 1 { if (!done) print l; done = 1; next }
+      { print }
+      END { if (!done) print l }' "$tmp" > "$tmp.new"
+    mv "$tmp.new" "$tmp"
+  done < "$vars"
+  put_file "$tmp" /etc/environment 1 644
+}
+
+# ---------------------------------------------------------------- detection ---
+
+# DRM node of the Intel iGPU, e.g. /dev/dri/card1
+detect_igpu() {
+  local d
+  for d in /sys/class/drm/card*; do
+    [[ ${d##*/} =~ ^card[0-9]+$ ]] || continue
+    [[ $(cat "$d/device/vendor" 2>/dev/null) == 0x8086 ]] && { echo "/dev/dri/${d##*/}"; return 0; }
+  done
+  return 0
+}
+
+# PCI address of the NVIDIA GPU, e.g. 0000:01:00.0
+detect_nvidia_pci() {
+  local d
+  for d in /sys/bus/pci/devices/*; do
+    [[ $(cat "$d/vendor" 2>/dev/null) == 0x10de ]] || continue
+    case $(cat "$d/class" 2>/dev/null) in 0x0300*|0x0302*) echo "${d##*/}"; return 0 ;; esac
+  done
+  return 0
+}
+
+detect_wifi_if() {
+  local n
+  for n in /sys/class/net/*; do
+    [[ -d $n/wireless || -e $n/phy80211 ]] && { echo "${n##*/}"; return 0; }
+  done
+  return 0
+}
+
+# Interface with the default route that is not the Wi-Fi one, else the first wired NIC.
+detect_uplink_if() {
+  local wifi=$1 dev n
+  dev=$(ip route show default 2>/dev/null | awk -v w="$wifi" '{for (i = 1; i < NF; i++) if ($i == "dev" && $(i+1) != w) { print $(i+1); exit }}')
+  if [[ -z $dev ]]; then
+    for n in /sys/class/net/*; do
+      [[ -e $n/device && ! -d $n/wireless && ${n##*/} != "$wifi" ]] && { dev=${n##*/}; break; }
+    done
+  fi
+  echo "$dev"
+}
+
+is_default() {
+  case $1 in
+    gaming-mode|steamos-look|autostart|no-hibernate) return 0 ;;
+    nvidia-gsp)    have modinfo && modinfo -F license nvidia 2>/dev/null | grep -qx NVIDIA ;;
+    mangohud)      have mangohud ;;
+    audio-quantum) grep -qi sof /proc/asound/cards 2>/dev/null ;;
+    capture-audio) grep -q U15390 /proc/asound/cards 2>/dev/null ;;
+    hotspot)       have docker ;;
+    *) return 1 ;;
+  esac
+}
+
+# ------------------------------------------------------------------ modules ---
+
+mod_gaming_mode() {
+  need_pkgs gamemode lib32-gamemode
+  if ! id -nG "$USER" | tr ' ' '\n' | grep -qx gamemode; then
+    if ask "Add $USER to the gamemode group?" y; then
+      srun usermod -aG gamemode "$USER"
+      REBOOT_NEEDED=1
+    fi
+  fi
+  id -nG "$USER" | tr ' ' '\n' | grep -qx wheel ||
+    warn "$USER is not in the wheel group: the sudoers rule (for %wheel) will not apply to you"
+  if ! systemctl cat intel-noturbo.service >/dev/null 2>&1; then
+    warn "intel-noturbo.service is not installed: nv-run-gm needs it"
+    note "Install intel-noturbo for nv-run-gm: https://github.com/ShyVortex/intel-noturbo"
+  fi
+  [[ -d /sys/devices/platform/hp-wmi ]] ||
+    warn "No hp-wmi device: omen-maxfan.service only works on HP Omen/Victus laptops (edit it for your fan controls)"
+
+  local igpu
+  igpu=$(detect_igpu)
+  if [[ -n $igpu ]]; then
+    ok "Intel iGPU detected at $igpu (Gamescope will use it through the stable link /dev/dri/igpu)"
+  else
+    warn "Intel iGPU not detected: /dev/dri/igpu won't exist and Gamescope will pick a GPU on its own"
+  fi
+  ask_value STEAM_SCALE "Steam desktop UI scaling factor" "1.5"
+
+  install_tree gaming-mode
+  merge_environment "$MODULES_DIR/gaming-mode/environment.vars"
+  srun systemctl daemon-reload
+  # Create /dev/dri/igpu now (a "change" event only re-applies the rules to the existing node)
+  srun udevadm control --reload-rules
+  [[ -n $igpu ]] && srun udevadm trigger --action=change "/sys/class/drm/${igpu##*/}"
+  if [[ -n $igpu ]] && ! ((DRY_RUN)); then
+    udevadm settle
+    if [[ -e /dev/dri/igpu ]]; then ok "/dev/dri/igpu -> $(readlink -f /dev/dri/igpu)"
+    else warn "/dev/dri/igpu was not created yet: check again after the reboot (ls -l /dev/dri/igpu)"
+    fi
+  fi
+  REBOOT_NEEDED=1
+  note "Steam launch options: 'nv-run-gm %command%' (Gaming Mode), 'nv-run %command%' (Desktop Mode), empty for the iGPU"
+}
+
+mod_nvidia_gsp() {
+  local license
+  license=$(modinfo -F license nvidia 2>/dev/null || true)
+  if [[ -z $license ]]; then
+    warn "NVIDIA kernel module not found"
+  elif [[ $license != NVIDIA ]]; then
+    warn "You are using the open kernel modules ($license): they always use the GSP firmware and ignore this option"
+    ask "Install it anyway?" n || return 0
+  fi
+  install_tree nvidia-gsp
+  if ask "Rebuild the initramfs now (the NVIDIA module may be loaded from it)?" y; then
+    if have mkinitcpio; then srun mkinitcpio -P
+    elif have dracut; then srun dracut --regenerate-all --force
+    else warn "No mkinitcpio or dracut found: rebuild your initramfs by hand"
+    fi
+  fi
+  REBOOT_NEEDED=1
+}
+
+mod_mangohud() {
+  need_pkgs mangohud lib32-mangohud
+  local pci
+  pci=$(detect_nvidia_pci)
+  if [[ -n $pci ]]; then ok "NVIDIA GPU detected at $pci"; else warn "NVIDIA GPU not detected"; fi
+  ask_value NVIDIA_PCI "PCI address of the GPU MangoHud should monitor" "${pci:-0000:01:00.0}"
+  install_tree mangohud
+}
+
+set_launcher_icon() {
+  local icon=$1 qdbus js
+  qdbus=$(command -v qdbus6 || command -v qdbus || true)
+  if [[ -z $qdbus ]] || ! "$qdbus" org.kde.plasmashell /PlasmaShell >/dev/null 2>&1; then
+    warn "Plasma is not running here: set the launcher icon by hand (right-click it > Configure... > Icon)"
+    note "Application launcher icon: $icon"
+    return 0
+  fi
+  js="panels().forEach(function (p) {
+        p.widgets().forEach(function (w) {
+          if (['org.kde.plasma.kickoff', 'org.kde.plasma.kicker', 'org.kde.plasma.kickerdash'].indexOf(w.type) < 0) return;
+          w.currentConfigGroup = ['General'];
+          w.writeConfig('icon', '$icon');
+          w.reloadConfig();
+        });
+      });"
+  if ((DRY_RUN)); then
+    printf '  %s[dry-run]%s set the launcher icon to %s via %s\n' "$D" "$N" "$icon" "$qdbus"
+  else
+    "$qdbus" org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "$js" >/dev/null
+    ok "Application launcher icon set"
+  fi
+}
+
+mod_steamos_look() {
+  need_pkgs fastfetch
+  install_tree steamos-look
+
+  local src='[ -f ~/.config/cachyos-optimus/bashrc.sh ] && . ~/.config/cachyos-optimus/bashrc.sh'
+  if [[ ! -f $HOME/.bashrc ]]; then
+    warn "No ~/.bashrc: skipping the bash prompt (CachyOS uses fish by default)"
+  elif grep -qF 'cachyos-optimus/bashrc.sh' "$HOME/.bashrc"; then
+    ok "~/.bashrc already loads the SteamOS prompt"
+  elif ask "Use the SteamOS-style prompt in bash (adds one line to ~/.bashrc)?" y; then
+    backup "$HOME/.bashrc" 0
+    if ((DRY_RUN)); then
+      printf '  %s[dry-run]%s append to ~/.bashrc: %s\n' "$D" "$N" "$src"
+    else
+      printf '\n# SteamOS-style prompt (cachyos-optimus)\n%s\n' "$src" >> "$HOME/.bashrc"
+      ok "~/.bashrc updated"
+    fi
+  fi
+
+  ask "Set the Steam Deck logo as the application launcher icon?" y &&
+    set_launcher_icon "$HOME/.local/share/icons/distributor-logo-steamdeck.svg"
+  note "System Settings > About this System now shows SteamOS: reopen System Settings if it was open"
+}
+
+mod_autostart() {
+  install_tree autostart
+}
+
+mod_audio_quantum() {
+  install_tree audio-quantum
+  if ask "Restart PipeWire now to apply it?" y; then
+    run systemctl --user restart pipewire pipewire-pulse wireplumber
+  fi
+}
+
+mod_capture_audio() {
+  need_pkgs alsa-utils
+  srun bash "$MODULES_DIR/capture-audio/setup-ugreen-audio.sh"
+}
+
+mod_hotspot() {
+  have docker || warn "Docker is not installed: this fix is only needed when it is"
+  have nft || need_pkgs nftables
+  local wifi uplink
+  wifi=$(detect_wifi_if)
+  uplink=$(detect_uplink_if "$wifi")
+  ask_value WIFI_IF "Interface running the hotspot (Wi-Fi)" "${wifi:-wlan0}"
+  ask_value UPLINK_IF "Interface with the internet connection" "${uplink:-eno1}"
+  install_tree hotspot
+  if ask "Restart NetworkManager now (drops your connection for a moment)?" n; then
+    srun systemctl restart NetworkManager
+  else
+    note "Hotspot fix: turn the hotspot off and on again to apply it"
+  fi
+}
+
+mod_no_hibernate() {
+  install_tree no-hibernate
+  REBOOT_NEEDED=1
+}
+
+mod_strata() {
+  [[ :$PATH: == *":$HOME/.local/bin:"* ]] || warn "~/.local/bin is not in your PATH: run ~/.local/bin/strata-update by its full path"
+  install_tree strata
+  run systemctl --user daemon-reload
+  if ask "Download and install the latest Strata release now?" y; then
+    run "$HOME/.local/bin/strata-update"
+  fi
+  if [[ -d $HOME/.local/opt/strata ]] || ((DRY_RUN)); then
+    run systemctl --user enable --now strata-web
+    note "Strata: open http://127.0.0.1:47831 (guide: modules/strata/README.md)"
+  else
+    note "Strata: run 'strata-update', then 'systemctl --user enable --now strata-web'"
+  fi
+}
+
+# --------------------------------------------------------------------- main ---
+
+usage() {
+  cat <<EOF
+Usage: ./setup.sh [options] [module...]
+
+Installs the tweaks of this repository. Without arguments it asks about each
+module; name modules (or use --all) to install only those.
+
+Options:
+  -l, --list      List the modules and exit
+  -a, --all       Install every module
+  -y, --yes       Don't ask: accept the default answer to every question
+  -n, --dry-run   Show what would be done without changing anything
+  -h, --help      Show this help
+
+Example: ./setup.sh gaming-mode mangohud
+EOF
+}
+
+list_modules() {
+  local m
+  for m in "${MODULES[@]}"; do printf '  %s%-14s%s %s\n' "$B" "$m" "$N" "${DESC[$m]}"; done
+}
+
+main() {
+  local all=0 m
+  local -a selected=()
+  while (($#)); do
+    case $1 in
+      -l|--list)    list_modules; exit 0 ;;
+      -a|--all)     all=1 ;;
+      -y|--yes)     ASSUME_YES=1 ;;
+      -n|--dry-run) DRY_RUN=1 ;;
+      -h|--help)    usage; exit 0 ;;
+      -*)           usage >&2; exit 2 ;;
+      *)            [[ -v DESC[$1] ]] || die "unknown module '$1' (see --list)"; selected+=("$1") ;;
+    esac
+    shift
+  done
+
+  ((EUID != 0)) || die "run this as your normal user, not as root: it asks for sudo when needed"
+  have pacman || die "pacman not found: this setup is for CachyOS / Arch Linux"
+  if ! { exec 3</dev/tty; } 2>/dev/null; then
+    ((ASSUME_YES)) || warn "No terminal available: using the default answers"
+    ASSUME_YES=1
+  fi
+
+  printf '%sCachyOS Optimus tweaks%s\n' "$B" "$N"
+  ((DRY_RUN)) && printf '%sDry run: nothing will be changed.%s\n' "$Y" "$N"
+
+  if ((all)); then
+    selected=("${MODULES[@]}")
+  elif ((${#selected[@]} == 0)); then
+    header "Choose the modules to install"
+    for m in "${MODULES[@]}"; do
+      printf '\n  %s%s%s: %s\n' "$B" "$m" "$N" "${DESC[$m]}"
+      if is_default "$m"; then ask "Install?" y && selected+=("$m")
+      else ask "Install?" n && selected+=("$m")
+      fi
+    done
+  fi
+  ((${#selected[@]})) || { echo "Nothing selected."; exit 0; }
+
+  header "Selected: ${selected[*]}"
+  ask "Continue?" y || exit 0
+  ((DRY_RUN)) || sudo -v || die "sudo is required"
+
+  for m in "${selected[@]}"; do
+    header "$m"
+    "mod_${m//-/_}"
+  done
+
+  header "Done"
+  for m in "${NOTES[@]}"; do printf '  • %s\n' "$m"; done
+  [[ -d $BACKUP_DIR ]] && printf '  • Replaced files were backed up to %s\n' "$(pretty "$BACKUP_DIR")"
+  ((REBOOT_NEEDED)) && printf '\n  %sReboot to apply every change.%s\n' "$B$Y" "$N"
+  return 0
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then main "$@"; fi

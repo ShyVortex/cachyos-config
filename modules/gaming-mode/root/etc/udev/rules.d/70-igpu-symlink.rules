@@ -1,0 +1,5 @@
+# Stable name for the Intel iGPU: /dev/dri/igpu -> its /dev/dri/cardN node.
+# The cardN number can change between boots, kernels and drivers, while the
+# Gamescope session (WLR_DRM_DEVICES) needs to point at the iGPU every time.
+# A by-path name can't be used there, because WLR_DRM_DEVICES splits on ':'.
+SUBSYSTEM=="drm", KERNEL=="card[0-9]*", ENV{DEVTYPE}=="drm_minor", ATTRS{vendor}=="0x8086", SYMLINK+="dri/igpu"

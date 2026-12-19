@@ -1,0 +1,4 @@
+[General]
+Name=SteamOS (Rolling)
+Website=https://www.steampowered.com/
+LogoPath=@HOME@/.local/share/icons/steamos.png
