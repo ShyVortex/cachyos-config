@@ -1,0 +1,13 @@
+# Runs after CachyOS' os-release.hook and cachyos-branding.hook (hooks run in
+# file name order), which set NAME and PRETTY_NAME back to CachyOS.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = filesystem
+Target = cachyos-hooks
+
+[Action]
+Description = Keep SteamOS as the system name in /etc/os-release...
+When = PostTransaction
+Exec = /usr/local/lib/cachyos-optimus/steamos-os-release

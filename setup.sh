@@ -26,7 +26,7 @@ declare -A VARS=([HOME]="$HOME" [USER]="$USER")
 
 MODULES=(gaming-mode nvidia-gsp mangohud steamos-look startup-movie autostart audio-quantum capture-audio hotspot no-hibernate strata)
 declare -A DESC=(
-  [gaming-mode]="Gaming Mode on Optimus: Gamescope on the iGPU, nv-run/nv-run-gm/lsfg-overlay wrappers, thermal and GPU-limit services, sudoers rule, Steam UI scaling, Smooth Motion"
+  [gaming-mode]="Gaming Mode on Optimus: Gamescope on the iGPU, nv-run/nv-run-gm/lsfg-overlay wrappers, thermal and GPU-limit services, sudoers rule, Steam UI scaling, Smooth Motion, SteamOS name for Steam"
   [nvidia-gsp]="Disable the NVIDIA GSP firmware (proprietary kernel modules only)"
   [mangohud]="MangoHud config that targets the NVIDIA dGPU"
   [steamos-look]="SteamOS look: About this System, fastfetch, app launcher icon, bash prompt"
@@ -287,6 +287,19 @@ mod_gaming_mode() {
 
   install_tree gaming-mode
   merge_environment "$MODULES_DIR/gaming-mode/environment.vars"
+
+  # Let Steam detect the system as SteamOS: only NAME and PRETTY_NAME change, and a
+  # pacman hook keeps them when cachyos-hooks resets them on filesystem updates
+  if ask "Name the system SteamOS in /etc/os-release, so Steam detects it as SteamOS (ID stays cachyos)?" y; then
+    install_tree gaming-mode/steamos-name
+    if grep -qx 'NAME="SteamOS"' /etc/os-release && grep -qx 'PRETTY_NAME="SteamOS (Rolling)"' /etc/os-release; then
+      ok "/etc/os-release already names the system SteamOS"
+    else
+      backup /etc/os-release 1
+      srun /usr/local/lib/cachyos-optimus/steamos-os-release
+      ((DRY_RUN)) || ok "/etc/os-release: $(grep '^PRETTY_NAME=' /etc/os-release)"
+    fi
+  fi
   srun systemctl daemon-reload
   # Create /dev/dri/igpu now (a "change" event only re-applies the rules to the existing node)
   srun udevadm control --reload-rules

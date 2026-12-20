@@ -43,7 +43,7 @@ Packages the modules depend on (`gamemode`, `mangohud`, `alsa-utils`...) are off
 
 | Module | What it does | Needs a reboot |
 |---|---|---|
-| [`gaming-mode`](#gaming-mode) | Gamescope on the Intel iGPU, NVIDIA wrappers, thermal and GPU-limit services, sudoers rule, Steam UI scaling, Smooth Motion | Yes |
+| [`gaming-mode`](#gaming-mode) | Gamescope on the Intel iGPU, NVIDIA wrappers, thermal and GPU-limit services, sudoers rule, Steam UI scaling, Smooth Motion, SteamOS name for Steam | Yes |
 | [`nvidia-gsp`](#nvidia-gsp) | Disables the NVIDIA GSP firmware (proprietary kernel modules only) | Yes |
 | [`mangohud`](#mangohud) | MangoHud configuration that targets the NVIDIA dGPU | No |
 | [`steamos-look`](#steamos-look) | Makes the system look like SteamOS: About this System, fastfetch, launcher icon, bash prompt | No |
@@ -75,6 +75,8 @@ ls -l /dev/dri/igpu
 **Sudoers rule** (`/etc/sudoers.d/gaming-tweaks`). It lets the wrappers start/stop these services and run `nvidia-smi` without asking for a password, which would break the Gaming Mode UI. It applies to the `wheel` group and is checked with `visudo` before it is installed.
 
 **Environment variables** merged into `/etc/environment` (other lines in that file are kept): `STEAM_FORCE_DESKTOPUI_SCALING` (Steam UI scaling, asked by the setup, default `1.5`) and `NVPRESENT_ENABLE_SMOOTH_MOTION=1` (NVIDIA Smooth Motion).
+
+**SteamOS name for Steam** (optional, the setup asks). Steam reads `/etc/os-release` to know which system it runs on, so the setup sets only `NAME="SteamOS"` and `PRETTY_NAME="SteamOS (Rolling)"` there. `ID=cachyos` and `ID_LIKE=arch` stay as they are, so pacman, updates and the tools that check the distribution are not affected. No package owns `/etc/os-release` on CachyOS (`pacman -Qo /etc/os-release`), but `cachyos-hooks` resets these two lines every time `filesystem` or `cachyos-hooks` is updated. The pacman hook `/etc/pacman.d/hooks/zz-steamos-os-release.hook` runs right after it (hooks run in file name order) and sets them back with `/usr/local/lib/cachyos-optimus/steamos-os-release`. To undo it, delete the hook and run `sudo /usr/share/libalpm/scripts/cachyos-branding os-release`.
 
 The setup also installs `gamemode` and `lib32-gamemode` and adds you to the `gamemode` group.
 

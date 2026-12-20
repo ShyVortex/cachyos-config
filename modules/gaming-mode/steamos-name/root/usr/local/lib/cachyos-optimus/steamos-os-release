@@ -1,0 +1,12 @@
+#!/bin/sh
+# Present the system as SteamOS to Steam, by changing only NAME and PRETTY_NAME in
+# /etc/os-release. ID=cachyos and ID_LIKE=arch stay, so pacman, updates and tools
+# that check the distribution keep working. /etc/os-release is not owned by any
+# package on CachyOS, but cachyos-hooks rewrites these two lines whenever
+# filesystem or cachyos-hooks is updated: zz-steamos-os-release.hook runs this
+# script right after it.
+f=/etc/os-release
+[ -f "$f" ] && [ ! -L "$f" ] || { echo "$f is missing or a symlink: not changed" >&2; exit 0; }
+sed -i "$f" \
+    -e 's|^NAME=.*$|NAME="SteamOS"|' \
+    -e 's|^PRETTY_NAME=.*$|PRETTY_NAME="SteamOS (Rolling)"|'
