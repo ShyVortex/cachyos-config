@@ -21,6 +21,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 DRY_RUN=0
 ASSUME_YES=0
 REBOOT_NEEDED=0
+LIMINE_SYNC=0
 NOTES=()
 declare -A VARS=([HOME]="$HOME" [USER]="$USER")
 
@@ -183,14 +184,15 @@ install_tree() {
   fi
 }
 
-# Merge KEY=VALUE lines into /etc/environment: existing keys are updated,
-# every other line of the file is kept.
-merge_environment() {
-  local vars tmp line key
+# merge_vars SRC TARGET: merge the KEY=VALUE lines of SRC into the system file
+# TARGET (created if missing): existing keys are updated, every other line is kept.
+merge_vars() {
+  local target=$2 vars tmp line key mode=644
   vars=$(mktemp -p "$WORK_DIR")
   tmp=$(mktemp -p "$WORK_DIR")
   render "$1" "$vars"
-  cat /etc/environment > "$tmp" 2>/dev/null || true
+  cat "$target" > "$tmp" 2>/dev/null || true
+  [[ -e $target ]] && mode=$(stat -c %a "$target")
   while IFS= read -r line; do
     [[ $line =~ ^([A-Za-z_][A-Za-z0-9_]*)= ]] || continue
     key=${BASH_REMATCH[1]}
@@ -200,7 +202,41 @@ merge_environment() {
       END { if (!done) print l }' "$tmp" > "$tmp.new"
     mv "$tmp.new" "$tmp"
   done < "$vars"
-  put_file "$tmp" /etc/environment 1 644
+  put_file "$tmp" "$target" 1 "$mode"
+}
+
+# Value of KEY in a KEY=VALUE file, without quotes
+read_var() { sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -1 | sed -E 's/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/'; }
+
+# Limine's tools find the system's boot entry by its name, which defaults to
+# PRETTY_NAME from /etc/os-release: after the SteamOS rename limine-snapper-sync
+# can't find "SteamOS (Rolling)" in limine.conf, and on the next kernel update
+# limine-entry-tool would add a second entry with that name. TARGET_OS_NAME in
+# /etc/default/limine (read by both) keeps them on the existing entry.
+limine_keep_entry_name() {
+  local name conf="" d vars
+  [[ -f /etc/default/limine ]] || have limine-entry-tool || have limine-snapper-sync || return 0
+  name=$(read_var /etc/default/limine TARGET_OS_NAME)
+  [[ -z $name || $name == SteamOS* ]] && name=$(read_var /etc/os-release PRETTY_NAME)
+  [[ -z $name || $name == SteamOS* ]] && name="CachyOS"
+  ask_value LIMINE_OS "Name of this system's entry in limine.conf (kept by TARGET_OS_NAME)" "$name"
+  name=${VARS[LIMINE_OS]}
+  if ! ((DRY_RUN)); then
+    for d in "$(read_var /etc/default/limine ESP_PATH)" /boot /efi /boot/efi /limine; do
+      [[ -n $d ]] && sudo test -f "$d/limine.conf" && { conf="$d/limine.conf"; break; }
+    done
+    if [[ -z $conf ]]; then
+      warn "limine.conf not found: check that \"$name\" is your entry's name"
+    elif sudo grep -qxF -e "/$name" -e "/+$name" "$conf"; then
+      ok "Entry \"$name\" found in $conf"
+    else
+      warn "No entry named \"$name\" in $conf: fix TARGET_OS_NAME in /etc/default/limine"
+    fi
+  fi
+  vars=$(mktemp -p "$WORK_DIR")
+  printf 'TARGET_OS_NAME="%s"\n' "$name" > "$vars"
+  merge_vars "$vars" /etc/default/limine
+  LIMINE_SYNC=1
 }
 
 # ---------------------------------------------------------------- detection ---
@@ -286,18 +322,25 @@ mod_gaming_mode() {
   ask_value STEAM_SCALE "Steam desktop UI scaling factor" "1.5"
 
   install_tree gaming-mode
-  merge_environment "$MODULES_DIR/gaming-mode/environment.vars"
+  merge_vars "$MODULES_DIR/gaming-mode/environment.vars" /etc/environment
 
   # Let Steam detect the system as SteamOS: only NAME and PRETTY_NAME change, and a
   # pacman hook keeps them when cachyos-hooks resets them on filesystem updates
   if ask "Name the system SteamOS in /etc/os-release, so Steam detects it as SteamOS (ID stays cachyos)?" y; then
     install_tree gaming-mode/steamos-name
+    LIMINE_SYNC=0
+    limine_keep_entry_name   # before the rename, so no kernel update can see the new name alone
     if grep -qx 'NAME="SteamOS"' /etc/os-release && grep -qx 'PRETTY_NAME="SteamOS (Rolling)"' /etc/os-release; then
       ok "/etc/os-release already names the system SteamOS"
     else
       backup /etc/os-release 1
       srun /usr/local/lib/cachyos-optimus/steamos-os-release
       ((DRY_RUN)) || ok "/etc/os-release: $(grep '^PRETTY_NAME=' /etc/os-release)"
+    fi
+    if ((LIMINE_SYNC)) && have limine-snapper-sync &&
+       ask "Refresh the Limine snapshot entries now (limine-snapper-sync)?" y; then
+      srun systemctl try-restart limine-snapper-watcher.service
+      srun limine-snapper-sync
     fi
   fi
   srun systemctl daemon-reload

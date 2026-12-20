@@ -78,6 +78,12 @@ ls -l /dev/dri/igpu
 
 **SteamOS name for Steam** (optional, the setup asks). Steam reads `/etc/os-release` to know which system it runs on, so the setup sets only `NAME="SteamOS"` and `PRETTY_NAME="SteamOS (Rolling)"` there. `ID=cachyos` and `ID_LIKE=arch` stay as they are, so pacman, updates and the tools that check the distribution are not affected. No package owns `/etc/os-release` on CachyOS (`pacman -Qo /etc/os-release`), but `cachyos-hooks` resets these two lines every time `filesystem` or `cachyos-hooks` is updated. The pacman hook `/etc/pacman.d/hooks/zz-steamos-os-release.hook` runs right after it (hooks run in file name order) and sets them back with `/usr/local/lib/cachyos-optimus/steamos-os-release`. To undo it, delete the hook and run `sudo /usr/share/libalpm/scripts/cachyos-branding os-release`.
 
+With the **Limine** bootloader, the rename needs one more setting. `limine-entry-tool` (which adds the kernels on every kernel update) and `limine-snapper-sync` (snapshot entries) find this system's boot entry by its name, which defaults to `PRETTY_NAME`. After the rename, `limine-snapper-sync` fails with *Target OS name 'SteamOS (Rolling)' not found in /boot/limine.conf*, and the next kernel update would add a second entry named "SteamOS (Rolling)". So, before the rename, the setup sets `TARGET_OS_NAME` in `/etc/default/limine` (read by both tools) to the name of the existing entry, `CachyOS` by default, and checks that `limine.conf` has it. It then offers to refresh the snapshot entries:
+```bash
+sudo systemctl try-restart limine-snapper-watcher.service
+sudo limine-snapper-sync
+```
+
 The setup also installs `gamemode` and `lib32-gamemode` and adds you to the `gamemode` group.
 
 #### How to use the wrappers in Steam
