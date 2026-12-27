@@ -25,11 +25,12 @@ LIMINE_SYNC=0
 NOTES=()
 declare -A VARS=([HOME]="$HOME" [USER]="$USER")
 
-MODULES=(gaming-mode nvidia-gsp mangohud steamos-look startup-movie autostart audio-quantum capture-audio hotspot no-hibernate strata)
+MODULES=(gaming-mode nvidia-gsp mangohud bash-shell steamos-look startup-movie autostart audio-quantum capture-audio hotspot no-hibernate strata)
 declare -A DESC=(
   [gaming-mode]="Gaming Mode on Optimus: Gamescope on the iGPU, nv-run/nv-run-gm/lsfg-overlay wrappers, thermal and GPU-limit services, sudoers rule, Steam UI scaling, Smooth Motion, SteamOS name for Steam"
   [nvidia-gsp]="Disable the NVIDIA GSP firmware (proprietary kernel modules only)"
   [mangohud]="MangoHud config that targets the NVIDIA dGPU"
+  [bash-shell]="Replace fish, the CachyOS default shell, with bash (needed for the SteamOS prompt)"
   [steamos-look]="SteamOS look: About this System, fastfetch, app launcher icon, bash prompt"
   [startup-movie]="Steam Machine boot intro as the Big Picture / Gaming Mode startup movie"
   [autostart]="Don't autostart Steam and the Arch-Update tray icon in Desktop Mode"
@@ -286,6 +287,7 @@ is_default() {
     gaming-mode|steamos-look|startup-movie|autostart|no-hibernate) return 0 ;;
     nvidia-gsp)    have modinfo && modinfo -F license nvidia 2>/dev/null | grep -qx NVIDIA ;;
     mangohud)      have mangohud ;;
+    bash-shell)    have fish || [[ $(login_shell) == */fish ]] ;;
     audio-quantum) grep -qi sof /proc/asound/cards 2>/dev/null ;;
     capture-audio) grep -q U15390 /proc/asound/cards 2>/dev/null ;;
     hotspot)       have docker ;;
@@ -409,13 +411,63 @@ set_launcher_icon() {
   fi
 }
 
+login_shell() { getent passwd "$USER" | cut -d: -f7; }
+
+mod_bash_shell() {
+  local f p others switched=0
+  local -a pkgs=()
+
+  # Accounts created with fish may lack bash's startup files
+  for f in .bashrc .bash_profile; do
+    [[ -e $HOME/$f || ! -f /etc/skel/$f ]] || install_file "/etc/skel/$f" "$HOME/$f" 0
+  done
+
+  if [[ $(login_shell) == */bash ]]; then
+    ok "bash is already your login shell"
+  elif ask "Change your login shell from $(login_shell) to bash?" y; then
+    srun chsh -s /usr/bin/bash "$USER"
+    switched=1
+    note "bash is your login shell from the next login: log out and back in"
+  fi
+  if grep -lsE '^Command=.*fish' "$HOME"/.local/share/konsole/*.profile >/dev/null; then
+    warn "A Konsole profile starts fish explicitly: change its command in Konsole > Settings > Manage Profiles"
+  fi
+
+  for p in cachyos-fish-config fish-autopair fish-pure-prompt fisher fish; do
+    if pacman -Qq "$p" >/dev/null 2>&1; then pkgs+=("$p"); fi
+  done
+  if ((${#pkgs[@]} == 0)); then
+    ok "fish is not installed"
+    return 0
+  fi
+
+  # An account whose login shell doesn't exist can't log in: keep fish if any uses it
+  others=$(getent passwd | awk -F: '$7 ~ /\/fish$/ { print $1 }')
+  # In a dry run the change above didn't really happen
+  if ((DRY_RUN && switched)); then others=$(grep -vxF "$USER" <<<"$others" || true); fi
+  if [[ -n $others ]]; then
+    warn "fish not removed: it is still the login shell of ${others//$'\n'/, }"
+    return 0
+  fi
+
+  ask "Remove fish (${pkgs[*]})?" y || return 0
+  # -R and not -Rs: -s would also remove bat, eza and other tools that
+  # cachyos-fish-config pulled in
+  if srun pacman -R "${pkgs[@]}"; then
+    note "fish: anything you added to ~/.config/fish (PATH, aliases) must be moved to ~/.bashrc by hand; the folder was left in place"
+    note "fish: tools installed with it (bat, eza...) are now orphans: to keep them when you clean up orphans, run 'sudo pacman -D --asexplicit bat eza'"
+  else
+    warn "fish was not removed"
+  fi
+}
+
 mod_steamos_look() {
   need_pkgs fastfetch
   install_tree steamos-look
 
   local src='[ -f ~/.config/cachyos-optimus/bashrc.sh ] && . ~/.config/cachyos-optimus/bashrc.sh'
   if [[ ! -f $HOME/.bashrc ]]; then
-    warn "No ~/.bashrc: skipping the bash prompt (CachyOS uses fish by default)"
+    warn "No ~/.bashrc: skipping the bash prompt (./setup.sh bash-shell creates it)"
   elif grep -qF 'cachyos-optimus/bashrc.sh' "$HOME/.bashrc"; then
     ok "~/.bashrc already loads the SteamOS prompt"
   elif ask "Use the SteamOS-style prompt in bash (adds one line to ~/.bashrc)?" y; then

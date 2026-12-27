@@ -46,6 +46,7 @@ Packages the modules depend on (`gamemode`, `mangohud`, `alsa-utils`...) are off
 | [`gaming-mode`](#gaming-mode) | Gamescope on the Intel iGPU, NVIDIA wrappers, thermal and GPU-limit services, sudoers rule, Steam UI scaling, Smooth Motion, SteamOS name for Steam | Yes |
 | [`nvidia-gsp`](#nvidia-gsp) | Disables the NVIDIA GSP firmware (proprietary kernel modules only) | Yes |
 | [`mangohud`](#mangohud) | MangoHud configuration that targets the NVIDIA dGPU | No |
+| [`bash-shell`](#bash-shell) | Replaces fish, the CachyOS default shell, with bash | No (log out and back in) |
 | [`steamos-look`](#steamos-look) | Makes the system look like SteamOS: About this System, fastfetch, launcher icon, bash prompt | No |
 | [`startup-movie`](#startup-movie) | Plays the Steam Machine boot intro when Big Picture or Gaming Mode starts | No |
 | [`autostart`](#autostart) | Stops Steam and the Arch-Update tray icon from starting with Desktop Mode | No |
@@ -112,6 +113,18 @@ nvidia-smi -q | grep -i "GSP Firmware"
 
 Installs `~/.config/MangoHud/MangoHud.conf`: a horizontal overlay with GPU/CPU/RAM stats, FPS limiter presets (`F1`) and hotkeys (`Shift_L+F2` logging, `Shift_R+F11` position, `Control_R+<` toggle). It targets the NVIDIA GPU by its PCI address (detected by the setup), so the overlay shows the dGPU stats even though the iGPU drives the screen. In Desktop Mode, `nv-run` and `nv-run-gm` enable MangoHud automatically; in Gaming Mode they leave it to Steam's own overlay to avoid two overlays.
 
+### bash-shell
+
+CachyOS uses fish as its default shell. This module goes back to bash, like SteamOS, so that the prompt of [`steamos-look`](#steamos-look) applies. The setup:
+
+1. Creates `~/.bashrc` and `~/.bash_profile` from `/etc/skel` if they are missing.
+2. Asks to make bash your login shell (`chsh`). It takes effect the next time you log in.
+3. Asks to remove `fish` and its CachyOS add-ons (`cachyos-fish-config`, `fish-autopair`, `fish-pure-prompt`, `fisher`). fish is kept if it is still the login shell of any account, because that account could no longer log in.
+
+`~/.config/fish` is left in place: move any `PATH` entries or aliases you added there to `~/.bashrc`. Tools that came with the fish configuration, such as `bat` and `eza`, also stay installed, but pacman now sees them as orphans. To keep them when you clean up orphans, run `sudo pacman -D --asexplicit bat eza`.
+
+To undo it: `sudo pacman -S cachyos-fish-config`, then `chsh -s /usr/bin/fish`.
+
 ### steamos-look
 
 Makes CachyOS present itself as SteamOS:
@@ -119,7 +132,7 @@ Makes CachyOS present itself as SteamOS:
 * **System Settings > About this System** shows *SteamOS (Rolling)* with the SteamOS logo (`~/.config/kcm-about-distrorc`, `~/.local/share/icons/steamos.png`).
 * **fastfetch** shows the SteamOS logo and name (`~/.config/fastfetch/config.jsonc`).
 * **App launcher icon:** the Steam Deck logo (`~/.local/share/icons/distributor-logo-steamdeck.svg`). The setup sets it on every Kickoff/Kicker launcher of the running Plasma session. If Plasma is not running, set it by hand: right-click the launcher > **Configure Application Launcher...** > **Icon**.
-* **Bash prompt** in the SteamOS colors (`~/.config/cachyos-optimus/bashrc.sh`). The setup adds one line to your `~/.bashrc` to load it, and leaves the rest of the file alone. CachyOS uses fish by default, so this only matters if you use bash.
+* **Bash prompt** in the SteamOS colors (`~/.config/cachyos-optimus/bashrc.sh`). The setup adds one line to your `~/.bashrc` to load it, and leaves the rest of the file alone. It only applies to bash: install [`bash-shell`](#bash-shell) too if you still use fish, the CachyOS default.
 
 ### startup-movie
 
