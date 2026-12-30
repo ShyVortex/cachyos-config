@@ -90,10 +90,10 @@ Settings that work well on a 16 GB card:
 
 | Setting | Choice | Why |
 |---|---|---|
-| Pack | **Compact** (11.5 GB, ~2.1 bits per weight, ~89.3% agreement with the original) | Fits entirely in VRAM, leaving room for the context cache, so nothing is streamed from RAM. The trade-off is quality: **Balanced** (22.6 GB, ~96.8% agreement) is noticeably closer to the original, but on 16 GB part of its experts must be streamed from RAM. |
+| Pack | **Compact v3** (15.3 GB, ~95% reported next-word agreement with the original) | The pack Strata recommends for 16 GB cards. With a long context a small part of its experts may be streamed from RAM. v3 replaced the older 11.5 GB Compact (~89%) in Strata 0.2.30; if you still have the old file, the Models page offers the update. **Balanced v3** (24.9 GB, ~97%) is slightly closer to the original, but on 16 GB a large part of it must be streamed from RAM. |
 | MTP draft | **On** | Speeds up generation without changing the output. |
 | Loop | **Off** | Costs about a third of the speed, and the quality gains in public tests are small and inconsistent. |
-| Context | **512K (int8)** | Smallest and most precise KV cache of the long-context options. Every GB of cache is a GB fewer for experts in VRAM, so a smaller window (128K/256K, if offered) is even faster. `q4_0` is not the 4-bit format Qwen4 was trained for (NVFP4, which Ampere GPUs don't support). |
+| Context | **512K (int8)** | On a 16 GB card Strata keeps only the latest 32K tokens of the KV cache in VRAM and the rest in RAM, so a long context mostly costs RAM: about 5.2 GiB when 512K is full. int8 is the most precise of the compact formats; if RAM runs short, use `q4_0` (about 2.8 GiB) or a smaller window (256K). |
 
 The server also exposes OpenAI- and Anthropic-compatible APIs on localhost for other clients.
 
