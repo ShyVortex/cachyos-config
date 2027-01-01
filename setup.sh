@@ -25,6 +25,7 @@ LIMINE_SYNC=0
 TOKAMAK_SESSION=/opt/tokamak/libexec/tokamak-session
 SESSION_SELECT=/usr/bin/steamos-session-select
 SESSION_SETTER=/usr/lib/steamos/steam-set-session
+PLASMA_THEMES=/usr/share/plasma/desktoptheme
 NOTES=()
 declare -A VARS=([HOME]="$HOME" [USER]="$USER")
 
@@ -597,6 +598,44 @@ mod_tokamak() {
   srun /usr/local/bin/tokamak-default-patch           # "Switch to Desktop"
   srun "$SESSION_SETTER" tokamak-default.desktop      # automatic login
   note "Tokamak: log out to enter it. To go back to Plasma: sudo bash modules/tokamak/undo.sh"
+
+  if ask "Keep the taskbar icons of minimized apps opaque (Tokamak fades them)?" y; then
+    tokamak_taskbar
+  fi
+}
+
+# Tokamak fades the icons of minimized apps when the Plasma theme has the graphics
+# "panel-*-active-tab" in widgets/tabbar. Themes without that file get it from Tokamak's
+# default theme, so give them the stock one, which doesn't have them. That also turns off
+# the bars below the icons: taskbar/tasks.svg draws them instead.
+tokamak_taskbar() {
+  local themes="$HOME/.local/share/plasma/desktoptheme" tabbar="$PLASMA_THEMES/default/widgets/tabbar.svgz"
+  local t f tasks
+  if [[ ! -f $tabbar ]]; then
+    warn "$tabbar not found: taskbar icons left as they are"
+    return 0
+  fi
+  tasks=$(mktemp -p "$WORK_DIR")
+  gzip -nc "$MODULES_DIR/tokamak/taskbar/tasks.svg" > "$tasks"
+
+  for t in Vapor breeze-dark breeze-light; do
+    [[ -d $PLASMA_THEMES/$t ]] || continue
+    # The whole theme: a folder in ~ without its metadata would hide the system's one
+    while IFS= read -r -d '' f; do
+      put_file "$f" "$themes/$t/${f#"$PLASMA_THEMES/$t/"}" 0 644
+    done < <(find "$PLASMA_THEMES/$t" -type f -print0 | sort -z)
+    put_file "$tabbar" "$themes/$t/widgets/tabbar.svgz" 0 644
+    put_file "$tasks" "$themes/$t/widgets/tasks.svgz" 0 644
+  done
+  # Tokamak's own theme, copied to ~ by tokamak-session, draws the bars by itself
+  if [[ -f $themes/union/metadata.json ]]; then
+    put_file "$tabbar" "$themes/union/widgets/tabbar.svgz" 0 644
+  fi
+
+  if systemctl --user -q is-active plasma-plasmashell.service 2>/dev/null &&
+     ask "Restart the Plasma panel now to apply it?" y; then
+    run systemctl --user restart plasma-plasmashell.service
+  fi
 }
 
 mod_autostart() {

@@ -159,6 +159,20 @@ journalctl -b -t tokamak-or-plasma
 ```
 Updating Tokamak (`./install.sh --update`) fixes a mismatch with the system's libraries once a build for them is available.
 
+**Taskbar icons** (optional, the setup asks). Tokamak fades the icons of minimized apps to 55% and has no setting for it. It only does so when the Plasma theme has the `panel-*-active-tab` graphics in `widgets/tabbar`, and themes without that file, such as Vapor and Breeze Dark/Light, get it from Tokamak's default theme. The setup copies these themes to `~/.local/share/plasma/desktoptheme/` and adds:
+
+* `widgets/tabbar.svgz` from the stock Plasma theme, which doesn't have those graphics, so the icons stay opaque.
+* `widgets/tasks.svgz`, made from [`modules/tokamak/taskbar/tasks.svg`](modules/tokamak/taskbar/tasks.svg), which draws the short bars below open and minimized apps, because Tokamak's own ones are turned off together with the fading.
+
+Tokamak's own theme (Union) only needs the first file. The bars are made for a panel at the bottom with icons only, and a group of windows gets a single bar. Normal Plasma uses the same copies, so it shows the bars too.
+
+Run `./setup.sh tokamak` again after updating Tokamak, which resets Union, or the Vapor and Breeze themes, whose copies in your home folder hide the new version. To undo it:
+```bash
+rm -r ~/.local/share/plasma/desktoptheme/{Vapor,breeze-dark,breeze-light}
+rm ~/.local/share/plasma/desktoptheme/union/widgets/tabbar.svgz
+systemctl --user restart plasma-plasmashell.service
+```
+
 To make normal Plasma the default again, run `sudo bash modules/tokamak/undo.sh`. Do this before uninstalling Tokamak with the `uninstall.sh` of tokamak-session.
 
 ### startup-movie
