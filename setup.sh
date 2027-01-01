@@ -26,6 +26,8 @@ TOKAMAK_SESSION=/opt/tokamak/libexec/tokamak-session
 SESSION_SELECT=/usr/bin/steamos-session-select
 SESSION_SETTER=/usr/lib/steamos/steam-set-session
 PLASMA_THEMES=/usr/share/plasma/desktoptheme
+TOKAMAK_SHARE=/opt/tokamak/share
+TOKAMAK_PKGS=https://archive.cachyos.org/tokamak
 NOTES=()
 declare -A VARS=([HOME]="$HOME" [USER]="$USER")
 
@@ -403,7 +405,7 @@ set_launcher_icon() {
   fi
   js="panels().forEach(function (p) {
         p.widgets().forEach(function (w) {
-          if (['org.kde.plasma.kickoff', 'org.kde.plasma.kicker', 'org.kde.plasma.kickerdash'].indexOf(w.type) < 0) return;
+          if (['org.kde.plasma.kickoff', 'org.kde.plasma.kicker', 'org.kde.plasma.kickerdash', 'org.kde.plasma.schede'].indexOf(w.type) < 0) return;
           w.currentConfigGroup = ['General'];
           w.writeConfig('icon', '$icon');
           w.reloadConfig();
@@ -571,20 +573,11 @@ mod_tokamak() {
     return 0
   fi
 
+  tokamak_packages
   if [[ ! -x $TOKAMAK_SESSION ]]; then
     warn "Tokamak is not installed in /opt/tokamak"
-    # Third-party installer: never run it without an explicit yes
-    if ask "Install it now with github.com/o-abuawad/tokamak-session (about 545 MB)?" n; then
-      need_pkgs git python
-      if ! run git clone --depth 1 https://github.com/o-abuawad/tokamak-session.git "$WORK_DIR/tokamak-session" ||
-         ! run bash "$WORK_DIR/tokamak-session/install.sh" --update; then
-        warn "The Tokamak installer failed"
-      fi
-    fi
-    if [[ ! -x $TOKAMAK_SESSION ]]; then
-      note "Tokamak: install it (see the README), then run ./setup.sh tokamak"
-      return 0
-    fi
+    note "Tokamak: install it (see the README), then run ./setup.sh tokamak"
+    return 0
   fi
 
   # Same check the session does at every login, before changing anything
@@ -599,9 +592,114 @@ mod_tokamak() {
   srun "$SESSION_SETTER" tokamak-default.desktop      # automatic login
   note "Tokamak: log out to enter it. To go back to Plasma: sudo bash modules/tokamak/undo.sh"
 
+  tokamak_share_settings
+  if ask "Add the Tokamak wallpapers missing from the CachyOS package (45 MB)?" y; then
+    run bash "$MODULES_DIR/tokamak/wallpapers.sh"
+  fi
   if ask "Keep the taskbar icons of minimized apps opaque (Tokamak fades them)?" y; then
     tokamak_taskbar
   fi
+  if ask "Show the focused app and open panel popups with a tint and a line, instead of filled with color?" y; then
+    tokamak_focus
+  fi
+  if systemctl --user -q is-active plasma-plasmashell.service 2>/dev/null &&
+     ask "Restart the Plasma panel now to apply the changes to the taskbar?" y; then
+    run systemctl --user restart plasma-plasmashell.service
+  fi
+}
+
+# Install or update Tokamak from the testing packages of CachyOS. They are not in a
+# repository, so pacman -Syu doesn't update them. pacman checks their signatures,
+# because it downloads them itself.
+tokamak_packages() {
+  local latest installed p question def=n
+  local -a names=(qt desktop applications) urls=()
+  installed=$(pacman -Q tokamak-desktop 2>/dev/null | cut -d' ' -f2 || true)
+  if [[ -z $installed && -x $TOKAMAK_SESSION ]]; then
+    warn "Tokamak was not installed with pacman: to switch to the packages of CachyOS, see the README"
+    return 0
+  fi
+
+  latest=$(curl -fsSL --max-time 20 "$TOKAMAK_PKGS/" 2>/dev/null |
+    grep -oE 'tokamak-desktop-[0-9.]+-[0-9]+-x86_64\.pkg\.tar\.zst' |
+    sed -E 's/^tokamak-desktop-(.*)-x86_64.*/\1/' | sort -Vu | tail -1 || true)
+  if [[ -z $latest ]]; then
+    warn "No Tokamak packages found at $TOKAMAK_PKGS"
+    return 0
+  fi
+  if [[ -n $installed ]]; then
+    if (($(vercmp "$latest" "$installed") <= 0)); then
+      ok "Tokamak $installed ${D}(already up to date)${N}"
+      return 0
+    fi
+    question="Update Tokamak from $installed to $latest?" def=y
+    for p in studio office merkuro; do
+      if pacman -Qq "tokamak-$p" >/dev/null 2>&1; then names+=("$p"); fi
+    done
+  else
+    question="Install Tokamak $latest (experimental, testing packages of CachyOS)?"
+  fi
+  ask "$question" "$def" || return 0
+  for p in "${names[@]}"; do urls+=("$TOKAMAK_PKGS/tokamak-$p-$latest-x86_64.pkg.tar.zst"); done
+  srun pacman -U "${urls[@]}" || warn "The Tokamak packages were not installed"
+}
+
+# The session of the CachyOS package keeps every setting, also those of the other apps,
+# in ~/.config/tokamak. A link to ~/.config itself makes it use your normal settings.
+tokamak_share_settings() {
+  local dir="$HOME/.config/tokamak"
+  grep -qE '^export XDG_CONFIG_HOME=.*/tokamak' "$TOKAMAK_SESSION" || return 0
+  if [[ -L $dir ]]; then
+    ok "~/.config/tokamak ${D}(already linked)${N}"
+    return 0
+  fi
+  ask "Use your normal Plasma and app settings in Tokamak, instead of separate ones?" y || return 0
+  # Its panel would write the separate settings over the normal ones when it closes
+  if [[ ${TOKAMAK:-} == 1 ]]; then
+    warn "Tokamak is running: the settings can only be linked from normal Plasma"
+    note "Tokamak settings: run 'sudo bash modules/tokamak/undo.sh', log out, and run ./setup.sh tokamak from normal Plasma"
+    return 0
+  fi
+  if [[ -e $dir ]]; then
+    run mkdir -p "$BACKUP_DIR$HOME/.config"
+    run mv "$dir" "$BACKUP_DIR$dir"
+    warn "Separate settings of Tokamak moved to $(pretty "$BACKUP_DIR$dir")"
+  fi
+  run mkdir -p "$HOME/.config"
+  run ln -s . "$dir"
+  ((DRY_RUN)) || ok "~/.config/tokamak -> ~/.config"
+}
+
+# put_tree SRC DEST: make DEST, a folder in your home, an exact copy of SRC.
+put_tree() {
+  if diff -rq "$1" "$2" >/dev/null 2>&1; then
+    ok "$(pretty "$2") ${D}(already up to date)${N}"
+    return 0
+  fi
+  if [[ -e $2 ]]; then
+    backup "$2" 0
+    run rm -rf "$2"
+  fi
+  run mkdir -p "${2%/*}"
+  run cp -r "$1" "$2"
+  ((DRY_RUN)) || ok "$(pretty "$2")"
+}
+
+# Tokamak fills the focused app and the panel buttons with an open popup with the accent
+# color. taskbar/taskbar.css is added to a copy of its style, which hides the installed
+# one: run this again after an update of Tokamak.
+tokamak_focus() {
+  local src="$TOKAMAK_SHARE/union/styles/tokamak" new="$WORK_DIR/union-tokamak"
+  if [[ ! -f $src/contents/css/style.css ]]; then
+    warn "$src not found: panel buttons left as they are"
+    return 0
+  fi
+  rm -rf "$new"
+  cp -r "$src" "$new"
+  chmod -R u+rwX "$new"
+  cp "$MODULES_DIR/tokamak/taskbar/taskbar.css" "$new/contents/css/"
+  printf '\n@import "taskbar.css";\n' >> "$new/contents/css/style.css"
+  put_tree "$new" "$HOME/.local/share/union/styles/tokamak"
 }
 
 # Tokamak fades the icons of minimized apps when the Plasma theme has the graphics
@@ -627,14 +725,15 @@ tokamak_taskbar() {
     put_file "$tabbar" "$themes/$t/widgets/tabbar.svgz" 0 644
     put_file "$tasks" "$themes/$t/widgets/tasks.svgz" 0 644
   done
-  # Tokamak's own theme, copied to ~ by tokamak-session, draws the bars by itself
-  if [[ -f $themes/union/metadata.json ]]; then
-    put_file "$tabbar" "$themes/union/widgets/tabbar.svgz" 0 644
-  fi
-
-  if systemctl --user -q is-active plasma-plasmashell.service 2>/dev/null &&
-     ask "Restart the Plasma panel now to apply it?" y; then
-    run systemctl --user restart plasma-plasmashell.service
+  # Tokamak's own theme draws the bars by itself
+  if [[ -f $TOKAMAK_SHARE/plasma/desktoptheme/union/metadata.json ]]; then
+    f="$WORK_DIR/theme-union"
+    rm -rf "$f"
+    cp -r "$TOKAMAK_SHARE/plasma/desktoptheme/union" "$f"
+    chmod -R u+rwX "$f"
+    mkdir -p "$f/widgets"
+    cp "$tabbar" "$f/widgets/tabbar.svgz"
+    put_tree "$f" "$themes/union"
   fi
 }
 

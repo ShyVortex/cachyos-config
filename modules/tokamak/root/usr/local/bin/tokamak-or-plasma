@@ -31,6 +31,10 @@ while kill -0 "$pid" 2>/dev/null; do wait "$pid"; done
 
 # Don't let Tokamak's libraries leak into the next session (Gaming Mode included).
 systemctl --user unset-environment TOKAMAK LD_LIBRARY_PATH QT_PLUGIN_PATH QML2_IMPORT_PATH QT_QUICK_CONTROLS_STYLE 2>/dev/null
+# Nor the folder of its separate settings (package of CachyOS)
+for v in XDG_CONFIG_HOME XDG_CACHE_HOME; do
+    systemctl --user show-environment 2>/dev/null | grep -q "^$v=.*/tokamak\$" && systemctl --user unset-environment "$v"
+done
 
 # Ended almost at once, and not because of a switch to another session: it crashed.
 if [ "$stopped" = 0 ] && [ "$SECONDS" -lt 15 ] &&

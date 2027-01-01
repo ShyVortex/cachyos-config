@@ -139,12 +139,20 @@ Makes CachyOS present itself as SteamOS:
 
 [Tokamak](https://tokam.ac/) is an experimental redesign of KDE Plasma by Niccolò Venerandi. This module makes it the default desktop, both for the automatic login and for Steam's **Switch to Desktop** in Gaming Mode. Normal Plasma stays installed.
 
-Tokamak itself must be in `/opt/tokamak`, where [tokamak-session](https://github.com/o-abuawad/tokamak-session) (a third-party installer) puts it. If it is missing, the setup offers to download and run that installer (about 545 MB). To do it by hand:
-```bash
-git clone https://github.com/o-abuawad/tokamak-session.git
-cd tokamak-session
-./install.sh --update
-```
+Tokamak itself comes from the [testing packages of CachyOS](https://archive.cachyos.org/tokamak/), which install it in `/opt/tokamak`, next to normal Plasma. The setup offers to install the latest version of `tokamak-qt`, `tokamak-desktop` and `tokamak-applications` (Dolphin, Konsole, Kate, Gwenview, Okular). The other packages (`tokamak-studio`, `tokamak-office`, `tokamak-merkuro`) are optional: install them by hand with `sudo pacman -U <address of the package>`.
+
+These packages are not in a repository, so `pacman -Syu` does not update them. Run `./setup.sh tokamak` again to check for a new version.
+
+<details>
+<summary>Switching from tokamak-session</summary>
+
+Earlier versions of this module used [tokamak-session](https://github.com/o-abuawad/tokamak-session), a third-party installer that also uses `/opt/tokamak`. Its files must be removed first, or pacman stops because of conflicts:
+
+1. Run `sudo bash modules/tokamak/undo.sh` and log out, to get back to normal Plasma.
+2. Run `./uninstall.sh` in the folder of tokamak-session.
+3. Run `./setup.sh tokamak`, answer yes to installing Tokamak, and log out.
+
+</details>
 
 The module installs:
 
@@ -157,7 +165,17 @@ If you land in normal Plasma, see why with:
 tokamak-or-plasma --check
 journalctl -b -t tokamak-or-plasma
 ```
-Updating Tokamak (`./install.sh --update`) fixes a mismatch with the system's libraries once a build for them is available.
+A newer Tokamak package fixes a mismatch with the system's libraries, once there is a build for them.
+
+**Settings** (the setup asks). The session of the CachyOS package keeps its settings in `~/.config/tokamak`. This applies to every app you open in it, so the panel is reset and browsers and other apps start without your profile. The setup makes `~/.config/tokamak` a link to `~/.config`, so Tokamak uses your normal settings. Keep in mind that:
+
+* Changes to the theme and the panel apply to normal Plasma too. To keep the two separate, answer no.
+* The link must be created from normal Plasma. In a running Tokamak session, its panel would overwrite your settings when it closes.
+* To remove the link, run `rm ~/.config/tokamak`. **Never use `rm -r` with a slash at the end**: it could delete the contents of `~/.config`.
+
+**Launcher.** A panel from normal Plasma keeps its launcher. To use Tokamak's own one, right-click the launcher > **Show Alternatives...** > **Schede**. Normal Plasma doesn't have this widget, so if you log in there, the launcher is missing from the panel.
+
+**Wallpapers** (optional, the setup asks). The CachyOS package only includes *Glass Tokamak*. This repository has the other four from the Tokamak ISO, *Glass Blue*, *Glass Dawn*, *Glass Green* and *Glass Red*, each with a light and a dark version. The setup copies them to `~/.local/share/wallpapers`, and then you can pick them in the desktop's wallpaper settings. To copy only the wallpapers, run `bash modules/tokamak/wallpapers.sh`. They are part of Tokamak, by Niccolò Venerandi.
 
 **Taskbar icons** (optional, the setup asks). Tokamak fades the icons of minimized apps to 55% and has no setting for it. It only does so when the Plasma theme has the `panel-*-active-tab` graphics in `widgets/tabbar`, and themes without that file, such as Vapor and Breeze Dark/Light, get it from Tokamak's default theme. The setup copies these themes to `~/.local/share/plasma/desktoptheme/` and adds:
 
@@ -166,14 +184,16 @@ Updating Tokamak (`./install.sh --update`) fixes a mismatch with the system's li
 
 Tokamak's own theme (Union) only needs the first file. The bars are made for a panel at the bottom with icons only, and a group of windows gets a single bar. Normal Plasma uses the same copies, so it shows the bars too.
 
-Run `./setup.sh tokamak` again after updating Tokamak, which resets Union, or the Vapor and Breeze themes, whose copies in your home folder hide the new version. To undo it:
+**Focused app and open popups** (optional, the setup asks). Tokamak's theme (Union) fills the focused app, and the launcher, search and other panel buttons with an open popup, with the accent color. The setup copies Tokamak's style to `~/.local/share/union/styles/tokamak/` and adds [`modules/tokamak/taskbar/taskbar.css`](modules/tokamak/taskbar/taskbar.css), which shows them with a light tint and a line at the bottom instead, as Vapor does.
+
+Run `./setup.sh tokamak` again after updating Tokamak, or the Vapor and Breeze themes: the copies in your home folder hide the new versions. To undo both changes to the taskbar:
 ```bash
-rm -r ~/.local/share/plasma/desktoptheme/{Vapor,breeze-dark,breeze-light}
-rm ~/.local/share/plasma/desktoptheme/union/widgets/tabbar.svgz
+rm -r ~/.local/share/plasma/desktoptheme/{Vapor,breeze-dark,breeze-light,union}
+rm -r ~/.local/share/union/styles/tokamak
 systemctl --user restart plasma-plasmashell.service
 ```
 
-To make normal Plasma the default again, run `sudo bash modules/tokamak/undo.sh`. Do this before uninstalling Tokamak with the `uninstall.sh` of tokamak-session.
+To make normal Plasma the default again, run `sudo bash modules/tokamak/undo.sh`. To remove Tokamak as well, log out first, so that it is not running, and then run `sudo pacman -Rs tokamak-applications tokamak-desktop tokamak-qt`.
 
 ### startup-movie
 
