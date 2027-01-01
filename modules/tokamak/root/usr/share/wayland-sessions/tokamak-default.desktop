@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Exec=/usr/local/bin/tokamak-or-plasma
+TryExec=/usr/local/bin/tokamak-or-plasma
+DesktopNames=KDE
+Name=Tokamak (falls back to Plasma)
+Comment=Tokamak, or normal Plasma when Tokamak cannot start

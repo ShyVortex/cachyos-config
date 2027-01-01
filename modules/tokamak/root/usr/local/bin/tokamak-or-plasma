@@ -1,0 +1,43 @@
+#!/bin/bash
+# Usage: tokamak-or-plasma [--check]
+T=/opt/tokamak
+say() { logger -t tokamak-or-plasma "$1" 2>/dev/null; echo "$1" >&2; }
+
+usable() {
+    local b out
+    [ -x "$T/libexec/tokamak-session" ] || { say "Tokamak is not installed"; return 1; }
+    for b in startplasma-wayland kwin_wayland plasmashell; do
+        out=$(LC_ALL=C LD_LIBRARY_PATH=$T/lib ldd -r "$T/bin/$b" 2>&1 | grep -E 'not found|undefined symbol' | head -n 3)
+        [ -z "$out" ] || { say "Tokamak's $b does not match this system: $out"; return 1; }
+    done
+}
+
+plasma() {
+    exec /usr/lib/plasma-dbus-run-session-if-needed /usr/bin/startplasma-wayland
+}
+
+if [ "${1:-}" = --check ]; then
+    usable && echo "Tokamak can start."
+    exit
+fi
+
+usable || plasma
+
+stopped=0
+"$T/libexec/tokamak-session" &
+pid=$!
+trap 'stopped=1; kill -TERM "$pid" 2>/dev/null' TERM HUP INT
+while kill -0 "$pid" 2>/dev/null; do wait "$pid"; done
+
+# Don't let Tokamak's libraries leak into the next session (Gaming Mode included).
+systemctl --user unset-environment TOKAMAK LD_LIBRARY_PATH QT_PLUGIN_PATH QML2_IMPORT_PATH QT_QUICK_CONTROLS_STYLE 2>/dev/null
+
+# Ended almost at once, and not because of a switch to another session: it crashed.
+if [ "$stopped" = 0 ] && [ "$SECONDS" -lt 15 ] &&
+   ! grep -qs '^Session=gamescope' /etc/plasmalogin.conf.d/zz-steamos-autologin.conf /etc/sddm.conf.d/zz-steamos-autologin.conf; then
+    say "Tokamak ended after ${SECONDS}s, starting normal Plasma"
+    trap - TERM HUP INT
+    systemctl --user reset-failed 2>/dev/null
+    plasma
+fi
+exit 0

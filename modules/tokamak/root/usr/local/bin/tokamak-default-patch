@@ -1,0 +1,3 @@
+#!/bin/bash
+[ -f /usr/bin/steamos-session-select ] || exit 0
+exec sed -i 's#\(steam-set-session \)plasma\.desktop#\1tokamak-default.desktop#' /usr/bin/steamos-session-select

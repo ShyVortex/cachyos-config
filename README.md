@@ -48,6 +48,7 @@ Packages the modules depend on (`gamemode`, `mangohud`, `alsa-utils`...) are off
 | [`mangohud`](#mangohud) | MangoHud configuration that targets the NVIDIA dGPU | No |
 | [`bash-shell`](#bash-shell) | Replaces fish, the CachyOS default shell, with bash | No (log out and back in) |
 | [`steamos-look`](#steamos-look) | Makes the system look like SteamOS: About this System, fastfetch, launcher icon, bash prompt | No |
+| [`tokamak`](#tokamak) | Makes Tokamak, the redesigned Plasma, the default desktop, with normal Plasma as fallback | No (log out and back in) |
 | [`startup-movie`](#startup-movie) | Plays the Steam Machine boot intro when Big Picture or Gaming Mode starts | No |
 | [`autostart`](#autostart) | Stops Steam and the Arch-Update tray icon from starting with Desktop Mode | No |
 | [`audio-quantum`](#audio-quantum) | Fixes random audio hitches on Intel 12th Gen (SOF audio) | No |
@@ -133,6 +134,32 @@ Makes CachyOS present itself as SteamOS:
 * **fastfetch** shows the SteamOS logo and name (`~/.config/fastfetch/config.jsonc`).
 * **App launcher icon:** the Steam Deck logo (`~/.local/share/icons/distributor-logo-steamdeck.svg`). The setup sets it on every Kickoff/Kicker launcher of the running Plasma session. If Plasma is not running, set it by hand: right-click the launcher > **Configure Application Launcher...** > **Icon**.
 * **Bash prompt** in the SteamOS colors (`~/.config/cachyos-optimus/bashrc.sh`). The setup adds one line to your `~/.bashrc` to load it, and leaves the rest of the file alone. It only applies to bash: install [`bash-shell`](#bash-shell) too if you still use fish, the CachyOS default.
+
+### tokamak
+
+[Tokamak](https://tokam.ac/) is an experimental redesign of KDE Plasma by Niccolò Venerandi. This module makes it the default desktop, both for the automatic login and for Steam's **Switch to Desktop** in Gaming Mode. Normal Plasma stays installed.
+
+Tokamak itself must be in `/opt/tokamak`, where [tokamak-session](https://github.com/o-abuawad/tokamak-session) (a third-party installer) puts it. If it is missing, the setup offers to download and run that installer (about 545 MB). To do it by hand:
+```bash
+git clone https://github.com/o-abuawad/tokamak-session.git
+cd tokamak-session
+./install.sh --update
+```
+
+The module installs:
+
+* `/usr/local/bin/tokamak-or-plasma`, the session that logs you in. It starts normal Plasma instead if Tokamak is missing, doesn't match the system's libraries (which can happen after a system update) or ends within 15 seconds of login.
+* `/usr/share/wayland-sessions/tokamak-default.desktop`, its entry on the login screen.
+* `/etc/pacman.d/hooks/tokamak-default.hook`, which runs `/usr/local/bin/tokamak-default-patch` after every update of `gamescope-session-cachyos`. That package owns `/usr/bin/steamos-session-select`, the script behind **Switch to Desktop**, so updates set it back to Plasma.
+
+If you land in normal Plasma, see why with:
+```bash
+tokamak-or-plasma --check
+journalctl -b -t tokamak-or-plasma
+```
+Updating Tokamak (`./install.sh --update`) fixes a mismatch with the system's libraries once a build for them is available.
+
+To make normal Plasma the default again, run `sudo bash modules/tokamak/undo.sh`. Do this before uninstalling Tokamak with the `uninstall.sh` of tokamak-session.
 
 ### startup-movie
 

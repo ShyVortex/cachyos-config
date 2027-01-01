@@ -1,0 +1,10 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = usr/bin/steamos-session-select
+
+[Action]
+Description = Keeping Tokamak as the desktop for Gaming Mode...
+When = PostTransaction
+Exec = /usr/local/bin/tokamak-default-patch

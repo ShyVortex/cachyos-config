@@ -22,16 +22,20 @@ DRY_RUN=0
 ASSUME_YES=0
 REBOOT_NEEDED=0
 LIMINE_SYNC=0
+TOKAMAK_SESSION=/opt/tokamak/libexec/tokamak-session
+SESSION_SELECT=/usr/bin/steamos-session-select
+SESSION_SETTER=/usr/lib/steamos/steam-set-session
 NOTES=()
 declare -A VARS=([HOME]="$HOME" [USER]="$USER")
 
-MODULES=(gaming-mode nvidia-gsp mangohud bash-shell steamos-look startup-movie autostart audio-quantum capture-audio hotspot no-hibernate strata)
+MODULES=(gaming-mode nvidia-gsp mangohud bash-shell steamos-look tokamak startup-movie autostart audio-quantum capture-audio hotspot no-hibernate strata)
 declare -A DESC=(
   [gaming-mode]="Gaming Mode on Optimus: Gamescope on the iGPU, nv-run/nv-run-gm/lsfg-overlay wrappers, thermal and GPU-limit services, sudoers rule, Steam UI scaling, Smooth Motion, SteamOS name for Steam"
   [nvidia-gsp]="Disable the NVIDIA GSP firmware (proprietary kernel modules only)"
   [mangohud]="MangoHud config that targets the NVIDIA dGPU"
   [bash-shell]="Replace fish, the CachyOS default shell, with bash (needed for the SteamOS prompt)"
   [steamos-look]="SteamOS look: About this System, fastfetch, app launcher icon, bash prompt"
+  [tokamak]="Tokamak (the redesigned Plasma) as the default desktop, with normal Plasma as fallback"
   [startup-movie]="Steam Machine boot intro as the Big Picture / Gaming Mode startup movie"
   [autostart]="Don't autostart Steam and the Arch-Update tray icon in Desktop Mode"
   [audio-quantum]="Fix random audio hitches on Intel 12th Gen (SOF): PipeWire minimum quantum 1024"
@@ -288,6 +292,7 @@ is_default() {
     nvidia-gsp)    have modinfo && modinfo -F license nvidia 2>/dev/null | grep -qx NVIDIA ;;
     mangohud)      have mangohud ;;
     bash-shell)    have fish || [[ $(login_shell) == */fish ]] ;;
+    tokamak)       [[ -x $TOKAMAK_SESSION && -f $SESSION_SELECT ]] ;;
     audio-quantum) grep -qi sof /proc/asound/cards 2>/dev/null ;;
     capture-audio) grep -q U15390 /proc/asound/cards 2>/dev/null ;;
     hotspot)       have docker ;;
@@ -553,6 +558,45 @@ mod_startup_movie() {
   fi
   put_file "$tmp" "$vdf" 0 "$(stat -c %a "$vdf")"
   ok "Startup movie set to Steam Machine"
+}
+
+mod_tokamak() {
+  local f
+  for f in "$SESSION_SELECT" "$SESSION_SETTER"; do
+    [[ -f $f ]] || { warn "$f not found: this needs CachyOS with Gaming Mode (gamescope-session-cachyos). Skipped"; return 0; }
+  done
+  if ! grep -qE 'steam-set-session (plasma|tokamak-default)\.desktop' "$SESSION_SELECT"; then
+    warn "$SESSION_SELECT looks different than expected. Skipped"
+    return 0
+  fi
+
+  if [[ ! -x $TOKAMAK_SESSION ]]; then
+    warn "Tokamak is not installed in /opt/tokamak"
+    # Third-party installer: never run it without an explicit yes
+    if ask "Install it now with github.com/o-abuawad/tokamak-session (about 545 MB)?" n; then
+      need_pkgs git python
+      if ! run git clone --depth 1 https://github.com/o-abuawad/tokamak-session.git "$WORK_DIR/tokamak-session" ||
+         ! run bash "$WORK_DIR/tokamak-session/install.sh" --update; then
+        warn "The Tokamak installer failed"
+      fi
+    fi
+    if [[ ! -x $TOKAMAK_SESSION ]]; then
+      note "Tokamak: install it (see the README), then run ./setup.sh tokamak"
+      return 0
+    fi
+  fi
+
+  # Same check the session does at every login, before changing anything
+  if ! bash "$MODULES_DIR/tokamak/root/usr/local/bin/tokamak-or-plasma" --check; then
+    warn "Tokamak can't start on this system (see above): nothing was changed"
+    note "Tokamak: update it, then run ./setup.sh tokamak"
+    return 0
+  fi
+
+  install_tree tokamak
+  srun /usr/local/bin/tokamak-default-patch           # "Switch to Desktop"
+  srun "$SESSION_SETTER" tokamak-default.desktop      # automatic login
+  note "Tokamak: log out to enter it. To go back to Plasma: sudo bash modules/tokamak/undo.sh"
 }
 
 mod_autostart() {
